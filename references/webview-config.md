@@ -39,17 +39,18 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
     ]
     // Hosts that match an authDomains wildcard (e.g. *.google.com is kept allowed
     // for SSO) but are actually CONTENT the user expects in their real browser.
-    // Prefer a rule over this list: a list always misses the next product, and a
-    // check on user clicks alone misses blank-popup-then-location links. Use the
+    // SUPERSEDED 10-27-26: a list always misses the next product, and a check on
+    // user clicks alone misses Notion's blank-popup-then-location links. Use the
     // rule in "Navigation allowlist — design notes" (every *.google.com except
-    // sign-in is content, one opensInDefaultBrowser(url, from:) on every path).
+    // sign-in is content, one opensInDefaultBrowser(url, from:) on every path);
+    // reference: Notion () Sources/LinkRouting.swift.
     private let contentHosts: [String] = [
         "docs.google.com", "drive.google.com", "sheets.google.com",
         "slides.google.com", "forms.google.com", "sites.google.com",
         "calendar.google.com", "meet.google.com", "mail.google.com",
         "keep.google.com", "photos.google.com",
-        // Google AI products are content too (otherwise clicked
-        // Gemini chat links get hijacked into an in-app tab).
+        // Google AI products are content too (07-24-26, Notion ():
+        // clicked Gemini chat links were hijacked into an in-app tab).
         "gemini.google.com", "notebooklm.google.com", "aistudio.google.com",
     ]
     private let startPageURL: URL
@@ -222,7 +223,7 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
         // Always a fresh load, never reload(): after a process kill the
         // back-forward list may have died with the process, and reload() then
         // silently no-ops — the flag stays set and every sweep retries the
-        // same dead end while the tab stays blank.
+        // same dead end while the tab stays blank (, 08-04-26).
         if let url = lastLoadedURL ?? webView.url {
             webView.load(URLRequest(url: url))
         } else {
@@ -312,7 +313,7 @@ final class WebViewController: NSViewController, WKNavigationDelegate, WKUIDeleg
     // MARK: - WKUIDelegate panels (file upload + JS dialogs) — ALL FOUR, from day one
     // WKWebView has no default UI for any of these; an unimplemented method is a
     // silent no-op. Missing runOpenPanelWith makes every <input type="file"> click
-    // dead ("Choose file does nothing").
+    // dead ("Choose file does nothing" — Notion CSV import, 08-25-26).
 
     func webView(_ webView: WKWebView,
                  runOpenPanelWith parameters: WKOpenPanelParameters,
@@ -440,7 +441,7 @@ private func setZoom(_ z: CGFloat) {
 }
 ```
 
-Wire to View menu with `Cmd+=`, `Cmd+-`, `Cmd+0`. Apply on every `didFinish` so SPA navigations don't reset. Apply the SAME level to every `WKWebView` the app owns — the Settings window included, never a per-view exception (SKILL.md item 37, clause 8). These three View-menu items are a standing default in EVERY Mac app, not only wrappers — full rule (order, level row, rebindable combos, no toast/notification on zoom): SKILL.md item 37.
+Wire to View menu with `Cmd+=`, `Cmd+-`, `Cmd+0`. Apply on every `didFinish` so SPA navigations don't reset. Apply the SAME level to every `WKWebView` the app owns — the Settings window included, never a per-view exception (09-26-26, SKILL.md item 37 clause 8). These three View-menu items are a standing default in EVERY Mac app, not only wrappers — full rule (order, level row, rebindable combos, no toast/notification on zoom): SKILL.md item 37.
 
 ## Navigation allowlist — design notes
 
@@ -448,7 +449,7 @@ Two layers of allowlist:
 
 1. **`primaryDomains`** — the wrapped site itself and its CDNs. Always allowed in-app. These should be apex domains plus subdomain wildcards (`hasSuffix`-style).
 2. **`authDomains`** — third-party identity providers and CAPTCHA. Allowed in-app *during navigation*, so OAuth callbacks complete and Cloudflare challenges render. Don't include analytics/tracking domains — they only run via subframes and are covered by the "always allow subframes" rule.
-3. **Content carve-out — a RULE, not a list.** **Auth allowlist ≠ content allowlist.** You allowlist `google.com` so SSO works, but that wildcard also captures Docs, Drive, Calendar, Gmail, Gemini, NotebookLM, AI Studio, Search: *content* the user expects in their real browser. A list of content subdomains always misses the next product (a newly launched one such as Gemini), so invert it: every `*.google.com` host EXCEPT the sign-in hosts (`accounts.google.com`) is content. Check it on EVERY path, not only `.linkActivated`: Notion opens some external links as a blank `window.open()` and then sets the popup's `location`, which arrives in the new web view as a programmatic (`.other`) main-frame load. Put the whole decision in one pure function, `opensInDefaultBrowser(url, from: currentURL)`, and call it from `decidePolicyFor` (main frame, ⌘/middle-click, embed clicks) and `createWebViewWith`.
+3. **Content carve-out — a RULE, not a list (10-27-26).** **Auth allowlist ≠ content allowlist.** You allowlist `google.com` so SSO works, but that wildcard also captures Docs, Drive, Calendar, Gmail, Gemini, NotebookLM, AI Studio, Search: *content* the user expects in their real browser. A list of content subdomains always misses the next product (Gemini was missed until 07-24-26), so invert it: every `*.google.com` host EXCEPT the sign-in hosts (`accounts.google.com`) is content. Check it on EVERY path, not only `.linkActivated`: Notion opens some external links as a blank `window.open()` and then sets the popup's `location`, which arrives in the new web view as a programmatic (`.other`) main-frame load (the 10-27-26 second Gemini report). Put the whole decision in one pure function, `opensInDefaultBrowser(url, from: currentURL)`, and call it from `decidePolicyFor` (main frame, ⌘/middle-click, embed clicks) and `createWebViewWith`.
 4. **Same-site guard, generalized.** A tab already on Google (mid sign-in, or a Google page opened in-app on purpose) keeps its own Google links: content opens outside only when the CURRENT page is not a Google host. That is what lets the OAuth chain (`accounts.google.com` → `www.google.com/…` → back to the site) finish, since every hop starts from a Google page.
 5. **Blank popup shells close themselves.** Mark tabs created for `window.open` (`isPopupShell = true`, cleared on the first `didCommit`). When a shell's first main-frame navigation goes to the browser, open it there and call the tab-closing hook (`webViewDidClose` path), so no empty tab is left behind.
 
@@ -466,9 +467,9 @@ What's always allowed:
 
 - Subframes (iframes). Critical for embeds, OAuth iframes, analytics.
 
-Diagnosing "the link opened in the wrong app":
+Diagnosing "the link opened in the wrong app" (07-24-26, Notion () / Issues With Software):
 
-- `NSWorkspace.shared.open(url)` hands the URL to the LaunchServices default https handler — which may be a link-router app rather than a browser. That chain is the user's choice; don't "fix" it by hardcoding a browser.
+- `NSWorkspace.shared.open(url)` hands the URL to the LaunchServices default https handler — which on user's machine is **OpenIn** (Setapp link router, default rule → Chrome), not a browser. That chain is intentional; don't "fix" it by hardcoding a browser.
 - Before blaming the router or LaunchServices, **reproduce the exact call in a scratch swiftc binary** and print `NSWorkspace.frontmostApplication` after a few seconds. If the repro opens the right app, the misroute is in the *source* app's own navigation handling (usually this allowlist hijack), not in the open call.
 - Universal-link hijack is a separate class: a plain `open(url)` can route to a native app claiming the domain. Bypass while still honoring the user's chosen handler chain: resolve `urlForApplication(toOpen: URL(string: "https://")!)` and open with `open(_:withApplicationAt:configuration:)` — web schemes only; `mailto:` etc. keep their own handlers.
 
@@ -499,7 +500,7 @@ Edge case: if the popup is somehow the *only* tab when it tries to close itself,
 
 ## Cross-domain SSO cookies (Intelligent Tracking Prevention)
 
-**Symptom:** a site that signs in against a *different* domain than it runs on hangs forever on its loading splash, or the sign-in bounces and never completes. For example, a wrapper for `app.clockify.me` hits this because that site's SSO is brokered by `cake.com`: WebKit's Intelligent Tracking Prevention (ITP) classifies the auth domain's cookies as third-party tracking and partitions them away, so the SSO cookie the site looks for is never visible. Clockify surfaces this as `NO_SSO_COOKIE_FOUND (40009)` and never finishes loading. There's no error a user would understand — the app just looks broken on first launch.
+**Symptom:** a site that signs in against a *different* domain than it runs on hangs forever on its loading splash, or the sign-in bounces and never completes. The shipped example: the app runs on `app.clockify.me` but its SSO is brokered by `cake.com`; WebKit's Intelligent Tracking Prevention (ITP) classifies the auth domain's cookies as third-party tracking and partitions them away, so the SSO cookie the site looks for is never visible. Clockify surfaces this as `NO_SSO_COOKIE_FOUND (40009)` and never finishes loading. There's no error a user would understand — the app just looks broken on first launch.
 
 **Cause:** ITP is on by default in WKWebView and is built for a general-purpose browser visiting many sites. In a single-site wrapper the "third-party" domain is the site's *own* identity provider, so the privacy heuristic is actively wrong here.
 
@@ -533,7 +534,7 @@ Call it once from `applicationDidFinishLaunching`, before opening the first wind
 
 When the process dies WebKit does **not** reload — it just shows the host view's background color. There is exactly one callback for this, and the default implementation is a no-op, so wrappers that don't implement it appear to "blank out." This is not theme- or site-specific; every WKWebView wrapper has it until fixed.
 
-**Fix — two coordinated halves.** The per-tab half lives in `WebViewController` (already shown in the shape above): `webViewWebContentProcessDidTerminate(_:)` sets a flag and recovers with a **fresh `load(URLRequest(url: lastCommittedURL))`** (tracked in `didCommit`), *never* a bare `reload()`. The reload() trap: after a process kill the back-forward list can die with the process, `reload()` then silently no-ops, the flag stays set, and every later sweep retries the same dead end forever — blank until app restart, despite "recovery" running constantly. The flag is cleared in `didCommit`.
+**Fix — two coordinated halves.** The per-tab half lives in `WebViewController` (already shown in the shape above): `webViewWebContentProcessDidTerminate(_:)` sets a flag and recovers with a **fresh `load(URLRequest(url: lastCommittedURL))`** (tracked in `didCommit`), *never* a bare `reload()`. The reload() trap ('s restart-only blanks, 08-04-26): after a process kill the back-forward list can die with the process, `reload()` then silently no-ops, the flag stays set, and every later sweep retries the same dead end forever — blank until app restart, despite "recovery" running constantly. The flag is cleared in `didCommit`.
 
 The host half handles the timing problem: a load issued while the screen is still off (or the app is in the background) can wedge or no-op, so the termination callback alone isn't enough. Observe wake/activate **and run a slow heartbeat**, gated on the per-tab checks so healthy tabs are never disturbed:
 
@@ -664,12 +665,12 @@ com.apple.security.device.microphone
 
 ### Meeting transcription hears only the user's side — mic access is not enough
 
-Granting the mic makes recording *work*, but a wrapped meeting-transcription feature (Notion AI Meeting Notes, etc.) then transcribes **only the user's own voice**. The other participants come out of the Mac's speakers — that's *system audio*, and a web page has no API to hear it. The site's official Electron app captures system audio natively and mixes it in; a WKWebView wrapper must do the same or the feature ships half-broken.
+Granting the mic makes recording *work*, but a wrapped meeting-transcription feature (Notion AI Meeting Notes, etc.) then transcribes **only the user's own voice**. The other participants come out of the Mac's speakers — that's *system audio*, and a web page has no API to hear it. The site's official Electron app captures system audio natively and mixes it in; a WKWebView wrapper must do the same or the feature ships half-broken. Established on Notion (), 07-22-26 — the mic/camera grant alone was mistaken for a full fix for months.
 
-The working architecture (all in one `SystemAudioCapture.swift`, ~450 lines):
+The working architecture (all in one `SystemAudioCapture.swift`, ~450 lines, see the repo):
 
 1. **Native capture — Core Audio process tap (macOS 14.4+, gate with `@available`).** `CATapDescription(stereoGlobalTapButExcludeProcesses: [])` (set `isPrivate = true`, `muteBehavior = .unmuted`) → `AudioHardwareCreateProcessTap` → wrap in a **private aggregate device** (`kAudioAggregateDeviceIsPrivateKey: true`, default *system* output device as main sub-device + the tap under `kAudioAggregateDeviceTapListKey` with drift compensation, `kAudioAggregateDeviceTapAutoStartKey: true`) → `AudioDeviceCreateIOProcIDWithBlock` + `AudioDeviceStart`. No kexts, no virtual-device drivers, no Screen Recording permission.
-2. **Chunk + ship into the page.** In the IOProc, downmix whatever arrives (interleaved or per-channel buffers) to mono Float32 → Int16, accumulate ~200 ms chunks, base64, and `evaluateJavaScript("window.__systemAudio && window.__systemAudio.pushAll('<b64>', <rate>)")` on the main thread (~5 calls/sec — negligible). Don't resample natively; pass the tap's native rate and let Web Audio resample.
+2. **Chunk + ship into the page.** In the IOProc, downmix whatever arrives (interleaved or per-channel buffers) to mono Float32 → Int16, accumulate ~200 ms chunks, base64, and `evaluateJavaScript("window.__nagaSA && window.__nagaSA.pushAll('<b64>', <rate>)")` on the main thread (~5 calls/sec — negligible). Don't resample natively; pass the tap's native rate and let Web Audio resample.
 3. **JS side — monkey-patch `MediaDevices.prototype.getUserMedia` in a `.atDocumentStart` user script** (page world, main frame). When the site requests audio: resolve the real mic stream, build an `AudioContext` → `createMediaStreamDestination()`, connect the mic source *and* a gain node fed by the pushed chunks (schedule each as an `AudioBufferSourceNode` against a running `next` timestamp with a ~150 ms jitter buffer), and hand back `new MediaStream(videoTracks + [mixedTrack])`. The site transcribes both sides without knowing anything changed.
 4. **Stop paths — two, both required.** (a) JS: the site stops the *mixed* track it was handed, so patch `mixed.stop` to also stop the **real mic tracks** (else the orange mic dot stays on forever), post a stop message, close the context. (b) Native backstop: block-KVO `webView.microphoneCaptureState` — when it returns to `.none` (navigation, tab close, crashed page), tear down any sessions for that web view and stop the tap. Refcount sessions; stop the engine when none remain.
 5. **Identity spoofing.** The destination node's track is labeled "MediaStreamAudioDestinationNode" — override `label`/`getSettings`/`getCapabilities` to mirror the mic track so device pickers don't glitch.
@@ -834,7 +835,7 @@ Both `show` and `hide` keep the inspector *instance* alive — only its window i
 
 ## Traffic-light clearance (tab-less wrappers only)
 
-When the window uses `[.fullSizeContentView]` + `titlebarAppearsTransparent = true` (the recommended setup — see `tabs-and-windows.md`), the WKWebView's content extends underneath the title bar. If the app has a tab bar (Linear, Notion, etc.), the tab bar's leading edge starts at ~78px to reserve space for the traffic-light buttons and everything is fine.
+When the window uses `[.fullSizeContentView]` + `titlebarAppearsTransparent = true` (the recommended setup — see `tabs-and-windows.md`), the WKWebView's content extends underneath the title bar. If the app has a tab bar (Notion-, Linear, etc.), the tab bar's leading edge starts at ~78px to reserve space for the traffic-light buttons and everything is fine.
 
 **Single-window, tab-less wrappers don't have that buffer.** The web content sits directly under the traffic lights and the site's leftmost top-bar UI (logo, hamburger menu, nav buttons) collides with the red/yellow/green circles. There are two CSS-injection fixes — pick whichever fits the site:
 
@@ -928,9 +929,9 @@ Trigger it from the same hooks as theme injection — `didFinish` and the `webVi
 
 1. `header[role="banner"]` — standard ARIA pattern, works for almost all Google products (Calendar, Gmail, Drive, etc.) and most modern web apps.
 2. `[role="banner"]` — same role, broader. Use if the banner is on a `div`, not a `header`.
-3. Site-specific class or id — last resort. Document it in the project's notes or README so future you knows the selector might rot if the site changes their HTML.
+3. Site-specific class or id — last resort. Document it in the project's CLAUDE.md so future you knows the selector might rot if the site changes their HTML.
 
-**Width.** 80px is enough for the three traffic-light buttons plus comfortable breathing room. Don't go below 78px — that's the usual tab-bar offset and the de-facto minimum across the macOS wrapper ecosystem.
+**Width.** 80px is enough for the three traffic-light buttons plus comfortable breathing room. Don't go below 78px — that's the constant Notion-uses for its tab bar offset and it's the de-facto minimum across the macOS wrapper ecosystem.
 
 **Don't try to fix this at the AppKit level** by adding a toolbar accessory view or shrinking the web view's frame. The accessory view sits on top of the title bar, not pushing content underneath; shrinking the frame creates an ugly empty band above the page where the window background shows through. CSS injection is the right layer.
 
@@ -1040,13 +1041,13 @@ This is a real fork in the road, not a trap to avoid — pick deliberately:
 
 **Turn it off (standard title bar).** Use a plain titled window — `[.titled, .closable, .miniaturizable, .resizable]`, `titlebarAppearsTransparent = true`, `titleVisibility = .visible`, **no** `fullSizeContentView`. The web view now sits *below* a thin (~28pt) native title bar instead of under it. That one change removes the entire fragile-CSS surface: **no drag overlay** (the native title bar drags itself), **no traffic-light clearance**, **no header-margin CSS**, **nothing keyed off the site's DOM** — so a site redesign can't break your chrome. The transparent title bar still blends into the window background for a tidy look, and `titleVisibility = .visible` gives you the page title in the bar for free (handy when there's no tab bar to host it). The only cost is that ~28pt strip isn't part of the web page.
 
-**Rule of thumb:** if the wrapped site's header is complex or changes often, or you simply don't want to babysit per-site chrome CSS, **turn `fullSizeContentView` off** — a standard title bar removes all DOM-dependent chrome CSS. If the seamless under-chrome aesthetic is the priority and you're willing to maintain the CSS, keep it on and spend the overlay code.
+**Rule of thumb:** if the wrapped site's header is complex or changes often, or you simply don't want to babysit per-site chrome CSS, **turn `fullSizeContentView` off** — the shipped Clockify wrapper made exactly this call ("standard title bar over `fullSizeContentView` to avoid DOM-dependent chrome CSS"). If the seamless under-chrome aesthetic is the priority and you're willing to maintain the CSS, keep it on and spend the overlay code.
 
 ## Anti-patterns
 
 - **Don't add `WKWebsiteDataStore.nonPersistent()`.** Users get logged out on every launch. Use `.default()`.
 - **Don't override `WKNavigationDelegate.decidePolicyFor` and forget the subframe case.** You'll break OAuth iframes, embedded videos, payment widgets, and CAPTCHA. Always allow subframes.
-- **Don't load the OAuth request into the *same* web view (or return `nil`) from `createWebViewWith`.** This is the load-in-same-view trap — `window.open()` returns `null` and `window.opener` is never wired, so "Continue with Google/Apple" opens a **black/blank window** that never completes sign-in. Return a real, freshly-created `WKWebView` (a new foreground tab) so the opener relationship is live, and implement `webViewDidClose` to clean up the spent popup tab. (See *OAuth popups*.)
+- **Don't load the OAuth request into the *same* web view (or return `nil`) from `createWebViewWith`.** This is the load-in-same-view trap — `window.open()` returns `null` and `window.opener` is never wired, so "Continue with Google/Apple" opens a **black/blank window** that never completes sign-in. Return a real, freshly-created `WKWebView` (a new foreground tab) so the opener relationship is live, and implement `webViewDidClose` to clean up the spent popup tab. (Earlier versions of this skill recommended the same-view approach — it's wrong; see *OAuth popups*.)
 - **Don't forget `webViewWebContentProcessDidTerminate(_:)`.** Without it the app silently blanks to the window background color after long uptime or sleep/wake and never recovers. See *Content-process termination recovery*.
 - **Don't reload every tab unconditionally on wake.** Gate recovery on the per-tab "terminated" flag — a blanket reload-on-wake throws away scroll position and in-progress state on healthy tabs and is immediately noticeable.
 - **Don't put zoom in `WKPreferences`.** It doesn't exist there. `webView.pageZoom` is the property.

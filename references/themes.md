@@ -7,7 +7,7 @@ Themes come in **two tiers, from two folders** (see *Storage layout*):
 - **Custom** — app-specific themes, in the app's own folder. **Multi-select**: enable any number at once.
 - **Universal** — themes shared across several wrapper apps, in a common parent folder. **Single-select**: at most one Universal theme active at a time.
 
-So a user can run several Custom themes *plus* one Universal theme together; enabling a second Universal theme deselects the first. The enabled themes' CSS is **concatenated** (Universal first, Custom last, so app-specific tweaks win the cascade) — not one-theme-wins.
+So a user can run several Custom themes *plus* one Universal theme together; enabling a second Universal theme deselects the first. The enabled themes' CSS is **concatenated** (Universal first, Custom last, so app-specific tweaks win the cascade) — not one-theme-wins. (Earlier versions of this skill made themes mutually exclusive — a single active theme tracked in a manifest. The shipped model is the two-tier, multi-enable one described here.)
 
 This file covers: theme storage layout, the `ThemeManager` skeleton, auto-discovery, Stylus metadata stripping, CSS injection via `WKUserScript` + `MutationObserver`, mode-aware auto-toggling, and how to react to system Light/Dark changes.
 
@@ -28,7 +28,7 @@ Themes live in **two folders the user can get at easily** — deliberately *not*
     └── <appname> - compact.css
 ```
 
-**Default the Universal themes root to a shared folder such as `~/Themes/`** when scaffolding a new app — the shared folder (often its own repo) that all the user's wrapper apps point at. Don't bake it in as an unchangeable constant, though: store the resolved path in a configurable setting (defaulting to that location) so it stays overridable. And **at setup/first-run, check that the folder exists — if it doesn't, ask the user where their themes folder is** rather than silently creating an empty one in the wrong place (the Custom subfolder *is* created automatically once the root is known). What matters, beyond the default path:
+**Default the Universal themes root to `~/Development/Themes/`** when scaffolding a new app — that's the shared repo the user's wrapper apps point at. Don't bake it in as an unchangeable constant, though: store the resolved path in a configurable setting (defaulting to that location) so it stays overridable. And **at setup/first-run, check that the folder exists — if it doesn't, ask the user where their themes folder is** rather than silently creating an empty one in the wrong place (the Custom subfolder *is* created automatically once the root is known). What matters, beyond the default path:
 
 1. Themes are in an **accessible** location the user can open, edit, and version-control — not inside the app bundle, not in Application Support.
 2. The **Universal** folder is **shared** (multiple wrapper apps read the same directory) while **Custom** is a per-app subfolder of it. Scanning is **non-recursive**, so the Universal scan does not re-list the Custom subfolder — the two lists stay distinct.
@@ -62,8 +62,7 @@ final class ThemeManager {
 
     /// Default Universal themes root — the shared repo wrapper apps point at. Overridable via
     /// the `themesRootPath` setting below; only the default is baked in.
-    static let defaultThemesRoot = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Themes", isDirectory: true)
+    static let defaultThemesRoot = URL(fileURLWithPath: "~/Development/Themes", isDirectory: true)
     private static let rootKey = "themesRootPath"
 
     /// Shared parent folder (Universal themes).
@@ -421,7 +420,7 @@ If you're not using Combine, use KVO or `NSWindow.appearance`-tied colors.
 
 3. **Override mode regardless of system**: some users want the app to be always-dark regardless of macOS appearance. Expose a "Force Dark" toggle in Settings; when on, set `NSApp.appearance = NSAppearance(named: .darkAqua)` and inject JS to set the site's dark-mode class. The exact JS depends on the site — e.g., Notion uses `document.body.classList.add('notion-dark-theme')`. Detection is per-site and necessarily a little bespoke.
 
-4. **Theme → site mode, per tab: drive it with the web view's `appearance`, never a synthetic keystroke.** *Trigger:* the active theme implies a mode (e.g. a `theme-mode: dark` metadata line) and the site has its own dark/light switch. *Discrimination:* the tempting pattern sends the site's toggle shortcut (e.g. Notion's ⌘⇧L) from every tab through `window.sendEvent`. A hidden tab can't be first responder, so its key landed in the VISIBLE tab (two toggles = no change, background tabs left on the old mode); and when the page didn't handle it (a fresh tab still loading, a search modal open), WebKit passed it up to the app's main menu, where the same chord was the app's own Switch Appearance, and the theme flipped by itself. *Action:* (1) a document-start `WKUserScript` puts the site on its "follow system" setting (Notion: `localStorage['LRU:KeyValueStore2:appearanceSettingStorageKey'] = {"id":"KeyValueStore2:appearanceSettingStorageKey","value":"system","important":true}`, plus `theme = {"mode": …}` from `matchMedia`; read the real key names from the site's bundle); (2) `webView.appearance = NSAppearance(named: .darkAqua | .aqua)` per web view from the theme, `nil` with no theme; WebKit answers `prefers-color-scheme` from that view, live, hidden tabs included; (3) verify with the site's own mode class after ~0.8 s and fall back in stages: a `KeyboardEvent` dispatched INSIDE the page (never leaves it), then a native keystroke only for the visible tab of the key window, else mark the tab and fix it when shown; (4) every handler of that chord in the app (key monitor AND the menu item) ignores the echo for ~1 s. Done this way, dark on load and a live switch to light both match with zero keystrokes.
+4. **Theme → site mode, per tab: drive it with the web view's `appearance`, never a synthetic keystroke (10-27-26, Notion ()).** *Trigger:* the active theme implies a mode (`-mode: dark`) and the site has its own dark/light switch. *Discrimination:* the old pattern sent the site's toggle shortcut (Notion's ⌘⇧L) from every tab through `window.sendEvent`. A hidden tab can't be first responder, so its key landed in the VISIBLE tab (two toggles = no change, background tabs left on the old mode); and when the page didn't handle it (a fresh tab still loading, a search modal open), WebKit passed it up to the app's main menu, where the same chord was the app's own Switch Appearance, and the theme flipped by itself. *Action:* (1) a document-start `WKUserScript` puts the site on its "follow system" setting (Notion: `localStorage['LRU:KeyValueStore2:appearanceSettingStorageKey'] = {"id":"KeyValueStore2:appearanceSettingStorageKey","value":"system","important":true}`, plus `theme = {"mode": …}` from `matchMedia`; read the real key names from the site's bundle); (2) `webView.appearance = NSAppearance(named: .darkAqua | .aqua)` per web view from the theme, `nil` with no theme; WebKit answers `prefers-color-scheme` from that view, live, hidden tabs included; (3) verify with the site's own mode class after ~0.8 s and fall back in stages: a `KeyboardEvent` dispatched INSIDE the page (never leaves it), then a native keystroke only for the visible tab of the key window, else mark the tab and fix it when shown; (4) every handler of that chord in the app (key monitor AND the menu item) ignores the echo for ~1 s. Measured 10-27-26: dark on load and a live switch to light both matched with zero keystrokes. Reference: Notion () `ThemeManager.notionFollowsAppearanceJS`, `WebViewController.applyNotionAppearance` / `verifyNotionMode`.
 
 ## Theme → mode auto-detect (CSS marker first, name second)
 
@@ -430,14 +429,14 @@ A theme usually *implies* a base mode: applying a dark theme over the site's lig
 The fix is an explicit, opt-in CSS marker the theme author can drop anywhere in the `.css` — it takes precedence over the name, which remains the fallback:
 
 ```css
-/* theme-mode: dark */
+/*-mode: dark */
 ```
 
 ```swift
 /// Mode hint for the active palette: "dark", "light", or nil. With the two-tier model the
 /// Universal theme is the palette, so it drives the base mode; fall back to a Custom theme
 /// only if no Universal theme is enabled.
-/// 1. An explicit `theme-mode: dark|light` marker in the CSS wins.
+/// 1. An explicit `-mode: dark|light` marker in the CSS wins.
 /// 2. Otherwise fall back to a "dark"/"light" word in the display name.
 var activeModeHint: String? {
     let enabled = enabledThemes
@@ -453,9 +452,9 @@ var activeModeHint: String? {
     return nil
 }
 
-/// Parse `theme-mode: dark|light` out of raw CSS (case-insensitive).
+/// Parse `-mode: dark|light` out of raw CSS (case-insensitive).
 private static func modeMarker(in css: String) -> String? {
-    guard let r = css.range(of: #"theme-mode\s*:\s*(dark|light)"#,
+    guard let r = css.range(of: #"-mode\s*:\s*(dark|light)"#,
                             options: [.regularExpression, .caseInsensitive]) else { return nil }
     return css[r].lowercased().contains("dark") ? "dark" : "light"
 }
@@ -465,11 +464,11 @@ Then, on activation, run site-specific JS to set the base mode to match `activeM
 
 ## Stylus compatibility note
 
-If the user has existing Stylus user-styles, this skill handles them natively — the `stripStylusMetadata` function above unwraps `@-moz-document` and removes the metadata block, so `.user.css` files from userstyles.org work as drop-ins.
+If the user has existing Stylus user-styles, this skill handles them natively — the `stripStylusMetadata` function above unwraps `@-moz-document` and removes the metadata block, so `.user.css` files from userstyles.org work as drop-ins. **Do not** redirect users to the `stylus-to-unite` skill — that one is for *Unite Pro / Site Magician*, a different wrapper. Confusingly similar problem, different tool.
 
 ## Menu-bar Themes menu (the canonical UX)
 
-Every `web-apps-ai-skill` app exposes theme switching as a top-level **Themes** menu in the menu bar, between **View** and **Window**. This is non-negotiable (see SKILL.md #12). A Settings-tab picker can exist as a secondary surface, but the menu bar is the primary one — it's faster, it's discoverable, and it matches what the user already expects from native Mac apps.
+Every `web-apps-ai-skill` app exposes theme switching as a top-level **Themes** menu in the menu bar, between **View** and **Window**. This is non-negotiable (see SKILL.md #12). A Settings-tab picker can exist as a secondary surface, but the menu bar is the primary one — it's faster, it's discoverable, and it matches what the user already expects from apps like Notion-.
 
 ### Layout
 
@@ -623,7 +622,7 @@ When `ThemeManager.reload()` posts `themesChanged`, every `WebViewController` in
 
 ## Anti-patterns
 
-- **Don't bundle themes in the app — but don't bury them in Application Support either.** Put them in an accessible, user-controlled location (its own folder/repo), with the Universal folder shared across apps and a Custom subfolder per app. Default the root to a folder such as `~/Themes/` but read it from a configurable setting so it stays overridable (don't bake it in as an unchangeable constant), and if the default doesn't exist at setup, ask the user where their themes folder is. The whole point is that the user can open, edit, version-control, and reuse these files across several wrapper apps.
+- **Don't bundle themes in the app — but don't bury them in Application Support either.** Put them in an accessible, user-controlled location (its own folder/repo), with the Universal folder shared across apps and a Custom subfolder per app. Default the root to `~/Development/Themes/` but read it from a configurable setting so it stays overridable (don't bake it in as an unchangeable constant), and if the default doesn't exist at setup, ask the user where their themes folder is. The whole point is that the user can open, edit, version-control, and reuse these files across several wrapper apps.
 - **Don't `@import` external CSS URLs.** WKWebView will fetch them, which is slow on page load and breaks offline. Inline the CSS into the theme file.
 - **Don't inject themes only via `evaluateJavaScript` in `didFinish`.** The page has already painted by the time `didFinish` fires, so the user sees the site's default styles for a beat before the theme snaps in — a visible flash on every launch and reload. Use `WKUserScript` at `.atDocumentStart` for the initial paint, then `evaluateJavaScript` for live theme switches and SPA navigations. The IIFE handles `(document.head || document.documentElement)` so the still-being-built DOM isn't a problem.
 - **Don't let two Universal themes stack.** Two full palettes at once produces unpredictable specificity wars, which is exactly why Universal themes are single-select. Custom themes *do* stack (concatenated, Custom last) — that's intentional, for layering an app-specific tweak on top of one Universal palette — but a Custom theme is expected to be a targeted override, not a second full palette. Enforce the single-Universal rule in the model (`toggle`/`discover`), not just the UI, so old persisted state with 2+ Universal enabled self-heals on launch.
