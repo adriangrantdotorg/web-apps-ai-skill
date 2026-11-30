@@ -97,7 +97,7 @@ Minimum keys. Replace `<>` placeholders before writing.
 </plist>
 ```
 
-`CFBundleShortVersionString` is the release version you bump by hand. `CFBundleVersion` will be overwritten by `build.sh` with a date-stamped value at build time — the `1` is just a placeholder so the plist is valid before the first build.
+`CFBundleShortVersionString` is owned by the `app-versioning` skill. `CFBundleVersion` will be overwritten by `build.sh` with a date-stamped value at build time — the `1` is just a placeholder so the plist is valid before the first build.
 
 ## `Resources/<AppName>.entitlements`
 
@@ -167,8 +167,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         buildWindow()
         webViewController.load(url: startPageURL)
         // build.sh --relaunch opens with `open -g` + this env var so dev rebuilds
-        // restart the app in the background without stealing focus.
-        // Skipping activate alone isn't enough — the
+        // restart the app in the background without stealing focus (user's
+        // standing rule, 08-10-26). Skipping activate alone isn't enough — the
         // ordered-front window would still visually cover the active app.
         if ProcessInfo.processInfo.environment["<APPNAME>_BACKGROUND_LAUNCH"] != nil {
             for window in NSApp.windows { window.orderBack(nil) }
@@ -284,10 +284,10 @@ This is the linchpin. It does seven things:
 1. Compiles the Swift sources — **FIRST, before touching the installed bundle**, so a compile error never leaves the user app-less (the old `rm -rf`-first ordering deleted the bundle and then failed the build).
 2. Assembles a real `.app` bundle structure.
 3. Copies `Info.plist`, the icon, and the binary into place.
-4. Stamps `CFBundleVersion` with a date+commit value (plus the About-panel display key).
+4. Stamps `CFBundleVersion` with a date+commit value (plus the About-panel display + commit-URL keys — see `app-versioning`).
 5. Strips quarantine xattrs.
 6. Ad-hoc-signs with entitlements.
-7. **Ships a `--relaunch` flag — include it from day one.** Every new build.sh embeds the self-verifying quit → open → PID-verify cycle behind `--relaunch`; do NOT scaffold without it and "add it later" — it gets missed, and every push reminder then has to hand-compose the three-part `pkill`/`sleep`/`open` line. SIGTERM only (no AppleScript → no macOS Automation/TCC prompt), quit only AFTER a successful compile, absolute binary paths (`/usr/bin/pgrep`, `/usr/bin/pkill`, `/bin/sleep`, `/usr/bin/open`) so the flag works from launchers and automation tools, and a non-zero exit when the PID didn't change. **The relaunch is a BACKGROUND launch:** `open -g` + a `<APPNAME>_BACKGROUND_LAUNCH=1` env var that the AppDelegate gates on to skip `NSApp.activate` and `orderBack` its windows — dev rebuilds must never steal focus from the app you are working in (Dock/Finder launches activate normally).
+7. **Ships a `--relaunch` flag — MANDATORY from day one (user, 08-06-26, Clockify).** Every new build.sh embeds the self-verifying quit → open → PID-verify cycle behind `--relaunch`; do NOT scaffold without it and "add it later" — it gets missed, and every push reminder then has to hand-compose the three-part `pkill`/`sleep`/`open` line. SIGTERM only (no AppleScript → no macOS Automation/TCC prompt), quit only AFTER a successful compile, absolute binary paths (`/usr/bin/pgrep`, `/usr/bin/pkill`, `/bin/sleep`, `/usr/bin/open`) so the flag works from Keyboard Maestro/Raycast, and a non-zero exit when the PID didn't change. **The relaunch is a BACKGROUND launch (user, 08-10-26):** `open -g` + a `<APPNAME>_BACKGROUND_LAUNCH=1` env var that the AppDelegate gates on to skip `NSApp.activate` and `orderBack` its windows — dev rebuilds must never steal focus from the app user is working in (Dock/Finder launches activate normally). Reference implementations: Clockify (background relaunch), Twitter (X) Bookmarks, Google Spell Checker.
 
 ```bash
 #!/usr/bin/env bash
@@ -354,6 +354,15 @@ if [ -f "Resources/AppIcon.icns" ]; then
     cp "Resources/AppIcon.icns" "${APP_PATH}/Contents/Resources/AppIcon.icns"
 fi
 
+# 4b. Native macOS 26 icon — the automated pipeline (see ~/.claude/skills/mac-app-icons).
+# Drop a square full-bleed Resources/AppIcon_original.png (or .jpg) in the repo and
+# this ingests it: icns regenerated, .icon doc + Assets.car compiled, and (below,
+# after signing) the Finder custom-icon stamp applied per Resources/.icon-style
+# (default "dering" — the system's glass render minus its edge ring, so no white
+# platter, rim, or ring on any surface). Unchanged art = silent fast no-ops.
+_icon_ensure="$HOME/.claude/skills/mac-app-icons/scripts/ensure-native-icon.sh"
+[ -x "$_icon_ensure" ] && "$_icon_ensure" "Resources" "${APP_PATH}" || true
+
 # 5. Strip quarantine xattrs so the app launches without Gatekeeper warnings.
 xattr -cr "${APP_PATH}"
 
@@ -367,11 +376,16 @@ else
     codesign --force --deep --sign - "${APP_PATH}"
 fi
 
+# 6b. Finder custom-icon stamp — AFTER signing, on the final bundle (if the build
+# installs elsewhere, point this at the INSTALLED path instead). Custom icons render
+# literally, which is the only ring-free path on macOS 26.
+[ -x "$_icon_ensure" ] && "$_icon_ensure" --stamp "Resources" "${APP_PATH}" || true
+
 echo "✓ Built ${APP_PATH}"
 echo "  Version: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${PLIST_DST}") (${DISPLAY})"
 
 # 7. Optional quit → reopen → PID-verify cycle. Absolute binary paths so this
-#    works from stripped-PATH environments (launchers, automation tools).
+#    works from stripped-PATH environments (Keyboard Maestro, Raycast).
 if [ "${RELAUNCH}" -eq 1 ]; then
     OLD_PID=$(/usr/bin/pgrep -x "${EXEC_NAME}" 2>/dev/null || true)
     if [ -n "${OLD_PID}" ]; then
@@ -385,7 +399,7 @@ if [ "${RELAUNCH}" -eq 1 ]; then
             /bin/sleep 1
         fi
     fi
-    # Background relaunch: -g keeps the app
+    # Background relaunch (user's standing rule, 08-10-26): -g keeps the app
     # BEHIND the frontmost app, and the env var makes the app skip its own
     # NSApp.activate and order its windows back — dev rebuilds never steal focus.
     /usr/bin/open -g --env <APPNAME>_BACKGROUND_LAUNCH=1 "${APP_PATH}"
@@ -404,7 +418,7 @@ fi
 
 Make it executable: `chmod +x build.sh`.
 
-**SIGTERM caveat:** the quit path skips `applicationWillTerminate`, so the app must not save critical state ONLY there — use debounced/periodic autosave (the sessions pattern in `references/sessions.md` already does). Apps whose launch does real work still get the flag; run the plain `./build.sh` when you don't want a relaunch.
+**SIGTERM caveat:** the quit path skips `applicationWillTerminate`, so the app must not save critical state ONLY there — use debounced/periodic autosave (the sessions pattern in `references/sessions.md` already does). Side-effectful-launch apps (launching does real work) still get the flag, but push reminders use the bare build line — see `mac-app-rebuild-relaunch`.
 
 ### Why /Applications and not the source tree?
 
@@ -418,7 +432,7 @@ Files copied or downloaded inherit a `com.apple.quarantine` extended attribute. 
 
 1. Run `./build.sh` to verify it produces `/Applications/<AppName>.app`.
 2. Open `/Applications/<AppName>.app` to verify the URL loads.
-3. Set the starting version in `Info.plist` and confirm the About panel shows it.
-4. Use `./build.sh --relaunch` for the edit-build-relaunch cycle from here on.
+3. Invoke the `app-versioning` skill in setup mode to formalize the versioning + About panel wiring.
+4. Use the `mac-app-rebuild-relaunch` skill for the edit-build-relaunch cycle from here on.
 
 If the user wants tabs, sessions, themes, or settings, read the matching reference file and integrate.
