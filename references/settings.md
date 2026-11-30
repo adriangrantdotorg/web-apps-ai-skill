@@ -4,9 +4,7 @@ A native macOS Preferences window with category tabs at the top, AppKit-backed. 
 
 This file covers: the `SettingsWindowController` shape, three standard category tabs (General, Editor, Themes), the WKWebView-aware toggles that almost every wrapper needs, a `SettingsDelegate` protocol for change notification, and how to apply changes to already-open web views without a full reload.
 
-> **Styling (user's apps, 07-27-26):** don't ship the plain-gray `NSTabView` look below as-is — user approved a canonical preferences layout: top-center pill tab bar (UPPERCASE, `kern 3`, ⌘1…⌘N tab jumps), bordered section cards with uppercase accent headers, one card per configurable shortcut (click-to-record control + one-line Menlo caption), dark-mode secondary text `#D9D9D9`, and **per-tab content sizing so the window never scrolls** (resize to each tab's natural height on switch, top edge pinned). The controller/delegate wiring in this file still applies; swap the `NSTabView` chrome for that layout. Full spec: `personal-software` → "Preferences window styling — the canonical tabbed layout"; reference impl: `~/Development/Issues With Software/Sources/PreferencesWindow.swift`.
-
-> **STRUCTURE EVOLVED 08-15-26 (Email DX settings video) — canonical for NEW wrapper apps:** user's ideal settings surface is now the Email DX pattern, and new Settings windows follow it (the controller/delegate + WKWebView-aware toggle wiring below is unchanged): a **searchable left icon nav** ("Search settings…" field, then icon + name + ⌃-digit badge per section, selected row accent-highlighted) instead of top tabs; **global ⌃1…⌃N shortcuts** that open Settings to that section from anywhere in the app, even while Settings is closed; content pane = large letterspaced UPPERCASE section title + bordered cards with uppercase accent group headers, rows of bold name + muted description + right-aligned control; **visual choices rendered as mini previews** (icon packs, display styles, themes), not radio labels; and every folder/file-location row ships the trio **Browse… + Reveal in Finder + Apply** next to a monospace path field (directly applicable to the Themes-folder and start-page settings in this file). Full spec: `personal-software` → "Settings surface — the ideal pattern"; reference impl: `~/Development/Email DX/src/components/Preferences/Preferences.tsx`.
+> **A richer layout for larger settings surfaces:** new Settings windows can use this structure (the controller/delegate + WKWebView-aware toggle wiring below is unchanged): a **searchable left icon nav** ("Search settings…" field, then icon + name + ⌃-digit badge per section, selected row accent-highlighted) instead of top tabs; **global ⌃1…⌃N shortcuts** that open Settings to that section from anywhere in the app, even while Settings is closed; content pane = large letterspaced UPPERCASE section title + bordered cards with uppercase accent group headers, rows of bold name + muted description + right-aligned control; **visual choices rendered as mini previews** (icon packs, display styles, themes), not radio labels; and every folder/file-location row ships the trio **Browse… + Reveal in Finder + Apply** next to a monospace path field (directly applicable to the Themes-folder and start-page settings in this file).
 
 ## Why AppKit, not SwiftUI Settings?
 
@@ -227,7 +225,7 @@ For toggles that *can't* be applied live (smart quotes substitution, for example
 
 ## Start page — three modes, not just a URL field
 
-The single most important setting, and it deserves more than a bare text field. The shipped app offers a **dropdown with three modes** (the third added 07-22-26 by user request — users of tabbed wrappers eventually want it, so scaffold all three from day one):
+The single most important setting, and it deserves more than a bare text field. Offer a **dropdown with three modes** (users of tabbed wrappers eventually want all three, so scaffold them from day one):
 
 1. **Open Last Viewed Page** — at launch, restore the single page that was active when the app last quit.
 2. **Open Last Viewed Tabs** — restore *every* window and tab from quit time, including window frames and which tab was active. See `references/sessions.md` → *the last-viewed-tabs snapshot* for the persistence half.
@@ -241,10 +239,10 @@ enum StartPageMode: String {
 
     static var current: StartPageMode {
         let d = UserDefaults.standard
-        if let raw = d.string(forKey: "nagaStartPageMode"),
+        if let raw = d.string(forKey: "appStartPageMode"),
            let mode = StartPageMode(rawValue: raw) { return mode }
         // Legacy bool from the two-mode era.
-        return d.bool(forKey: "nagaRestoreLastViewedPage") ? .lastViewedPage : .custom
+        return d.bool(forKey: "appRestoreLastViewedPage") ? .lastViewedPage : .custom
     }
 }
 ```
@@ -268,9 +266,9 @@ if StartPageMode.current == .custom {
 
 @objc private func startPageModeChanged(_ sender: NSPopUpButton) {
     let mode: StartPageMode = [.lastViewedPage, .lastViewedTabs, .custom][min(sender.indexOfSelectedItem, 2)]
-    UserDefaults.standard.set(mode.rawValue, forKey: "nagaStartPageMode")
+    UserDefaults.standard.set(mode.rawValue, forKey: "appStartPageMode")
     // Keep the legacy bool coherent for anything still reading it.
-    UserDefaults.standard.set(mode == .lastViewedPage, forKey: "nagaRestoreLastViewedPage")
+    UserDefaults.standard.set(mode == .lastViewedPage, forKey: "appRestoreLastViewedPage")
     // Rebuild the tab so the card collapses/expands around the URL field.
     if let container = generalTabContainer {
         container.subviews.forEach { $0.removeFromSuperview() }
@@ -296,12 +294,12 @@ Three things that make this feel finished:
   }
   ```
 
-- **Wire "last viewed" on the AppDelegate side.** Persist the active tab's URL to `nagaLastViewedPageURL` on quit (and on navigation), then compute the first-tab URL at launch:
+- **Wire "last viewed" on the AppDelegate side.** Persist the active tab's URL to `appLastViewedPageURL` on quit (and on navigation), then compute the first-tab URL at launch:
 
   ```swift
   private var initialPageURL: String {
-      if UserDefaults.standard.bool(forKey: "nagaRestoreLastViewedPage"),
-         let last = UserDefaults.standard.string(forKey: "nagaLastViewedPageURL"), !last.isEmpty {
+      if UserDefaults.standard.bool(forKey: "appRestoreLastViewedPage"),
+         let last = UserDefaults.standard.string(forKey: "appLastViewedPageURL"), !last.isEmpty {
           return last
       }
       return startPageURL   // the Custom Start Page value, or the built-in default
@@ -314,7 +312,7 @@ Also make the settings window **wide enough that card borders clear the scroll b
 
 ## Inline help: info popovers, not tooltips
 
-The default `NSView.toolTip` has a ~1.5s hover delay that feels broken for help text, and it can't be clicked to pin. The shipped app replaced every help tooltip (and inline "hint" lines under controls) with a small **ⓘ icon button** that opens an `NSPopover` *instantly* on click and after a brief (~0.2s) hover. A hover-opened popover closes on mouse-out; a click-opened one pins until the next click. This is the right pattern any time a setting needs a sentence of explanation:
+The default `NSView.toolTip` has a ~1.5s hover delay that feels broken for help text, and it can't be clicked to pin. Replace every help tooltip (and inline "hint" lines under controls) with a small **ⓘ icon button** that opens an `NSPopover` *instantly* on click and after a brief (~0.2s) hover. A hover-opened popover closes on mouse-out; a click-opened one pins until the next click. This is the right pattern any time a setting needs a sentence of explanation:
 
 ```swift
 final class InfoPopoverButton: NSButton, NSPopoverDelegate {
