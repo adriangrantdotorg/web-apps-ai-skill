@@ -18,7 +18,7 @@
 | --- | :---: | :---: |
 | 🔁 Tries until it works | 🧪 3–5 | **1** |
 | 🧰 Tools to install | 🧪 full Xcode | **Swift command-line tools** |
-| 🪤 Known WebKit traps covered | 🧪 found one by one | **70+ up front** |
+| 🪤 Known WebKit traps covered | 🧪 found one by one | **80+ up front** |
 | 🪙 AI usage burned on retries | 🧪 ~4× | **1×** |
 
 <sub>🧪 estimate</sub>
