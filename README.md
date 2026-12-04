@@ -18,7 +18,7 @@
 | --- | :---: | :---: |
 | 🔁 Tries until it works | 🧪 3–5 | **1** |
 | 🧰 Tools to install | 🧪 full Xcode | **Swift command-line tools** |
-| 🪤 Known WebKit traps covered | 🧪 found one by one | **80+ up front** |
+| 🪤 Known WebKit traps covered | 🧪 found one by one | **150+ up front** |
 | 🪙 AI usage burned on retries | 🧪 ~4× | **1×** |
 
 <sub>🧪 estimate</sub>
@@ -31,7 +31,7 @@ Before writing code, the AI loads rules taken from a shipped, daily-driven wrapp
 
 ![The same request with and without the skill: without it, four tries through dead keys, a white flash and a blank sign-in window; with it, one try and time left over](docs/media/with-vs-without-skill.svg)
 
-- 🗂️ **Real tabs, windows and menus** — ⌘T, ⌘W, Edit menu, zoom; the red button never quits
+- 🗂️ **Real tabs, windows and menus** — ⌘T, ⌘W, zoom, rebindable keys; the red button never quits
 - 🔐 **Sign-in that completes** — Google and Apple popups return to the app instead of a blank window
 - 💾 **Picks up where you left off** — tabs, windows and positions restored before anything shows
 - 🎨 **Themes without the flash** — Stylus-style CSS injected before the page paints, switched from the menu bar
